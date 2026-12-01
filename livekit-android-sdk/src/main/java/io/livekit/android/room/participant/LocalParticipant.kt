@@ -743,7 +743,7 @@ internal constructor(
         var senderTransceiver: SenderTransceiverHandle? = null
         var previousTrackTransceiver: RtpTransceiver? = null
         suspend fun negotiate() {
-            if (this.engine.publisher == null) {
+            if (this.engine.transport?.publisher == null) {
                 throw IllegalStateException("publisher is not configured yet!")
             }
 
@@ -843,10 +843,9 @@ internal constructor(
                 // Can simultaneous publish and negotiate.
                 // codec is pre-verified in publishVideoTrack
                 acceptance = coroutineScope {
-                    val negotiateJob = launch { negotiate() }
-                    val publishJob = async { requestAddTrack() }
-
-                    negotiateJob.join()
+                    // addTrack installs its waiter and sends the request before its first suspension.
+                    val publishJob = async(start = CoroutineStart.UNDISPATCHED) { requestAddTrack() }
+                    negotiate()
                     return@coroutineScope publishJob.await()
                 }
             } else {
@@ -1354,6 +1353,10 @@ internal constructor(
 
     internal fun handleParticipantDisconnect(identity: Identity) {
         rpcClientManager.handleParticipantDisconnect(identity)
+    }
+
+    internal fun failAllPendingRpcs() {
+        rpcClientManager.failAllPending()
     }
 
     /**

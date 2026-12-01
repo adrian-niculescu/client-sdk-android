@@ -53,8 +53,17 @@ class MockPeerConnection(
 
     private val transceivers = mutableListOf<RtpTransceiver>()
 
+    /**
+     * When set, [setLocalDescription] fails with this error.
+     */
+    var localDescriptionError: String? = null
+
     override fun getLocalDescription(): SessionDescription? = localDesc
     override fun setLocalDescription(observer: SdpObserver, sdp: SessionDescription) {
+        localDescriptionError?.let {
+            observer.onSetFailure(it)
+            return
+        }
         if (sdp.description.isEmpty()) {
             observer.onSetFailure("empty local description")
             return
@@ -108,8 +117,19 @@ class MockPeerConnection(
         return dataChannel
     }
 
+    /**
+     * The constraints passed to the most recent [createOffer].
+     */
+    var lastOfferConstraints: MediaConstraints? = null
+
+    /**
+     * The description every [createOffer] returns.
+     */
+    var offerDescription: String = "local_offer"
+
     override fun createOffer(observer: SdpObserver?, constraints: MediaConstraints?) {
-        val sdp = SessionDescription(SessionDescription.Type.OFFER, "local_offer")
+        lastOfferConstraints = constraints
+        val sdp = SessionDescription(SessionDescription.Type.OFFER, offerDescription)
         observer?.onCreateSuccess(sdp)
     }
 
@@ -188,15 +208,19 @@ class MockPeerConnection(
         return transceiver
     }
 
-    override fun addTransceiver(mediaType: MediaStreamTrack.MediaType?): RtpTransceiver {
-        return super.addTransceiver(mediaType)
+    override fun addTransceiver(mediaType: MediaStreamTrack.MediaType): RtpTransceiver {
+        val transceiver = MockRtpTransceiver.create(mediaType, RtpTransceiver.RtpTransceiverInit())
+        transceivers.add(transceiver)
+        return transceiver
     }
 
     override fun addTransceiver(
-        mediaType: MediaStreamTrack.MediaType?,
+        mediaType: MediaStreamTrack.MediaType,
         init: RtpTransceiver.RtpTransceiverInit?,
     ): RtpTransceiver {
-        return super.addTransceiver(mediaType, init)
+        val transceiver = MockRtpTransceiver.create(mediaType, init ?: RtpTransceiver.RtpTransceiverInit())
+        transceivers.add(transceiver)
+        return transceiver
     }
 
     @Deprecated("Deprecated in Java")

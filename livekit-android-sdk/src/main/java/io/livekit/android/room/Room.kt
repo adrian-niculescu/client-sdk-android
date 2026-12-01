@@ -332,6 +332,14 @@ constructor(
      * Options for end-to-end encryption. Must be setup prior to [connect].
      *
      * If null, e2ee will be disabled.
+     *
+     * To use AES-256-GCM frame keys instead of the default AES-128-GCM, pass a key size to the
+     * key provider. All participants in the room must use the same key size.
+     * ```
+     * val keyProvider = BaseKeyProvider(keySize = KeyProviderKeySize.BITS_256)
+     * keyProvider.setSharedKey("my-shared-key")
+     * room.e2eeOptions = E2EEOptions(keyProvider = keyProvider)
+     * ```
      */
     var e2eeOptions: E2EEOptions? = null
 
@@ -1120,6 +1128,10 @@ constructor(
         remoteParticipants.keys.toMutableSet() // copy keys to avoid concurrent modifications.
             .forEach { sid -> handleParticipantDisconnect(sid) }
 
+        // The loop above only reaches calls addressed to a participant the room knows about.
+        // Sweep up anything else, so no caller is left waiting on a room that has gone.
+        localParticipant.failAllPendingRpcs()
+
         sid = null
         metadata = null
         name = null
@@ -1297,6 +1309,7 @@ constructor(
         if (streamId != null && streamId.startsWith("TR")) {
             trackSid = streamId
         }
+        engine.getTrackSidForReceiver(receiver)?.let { trackSid = it }
         val participant = getParticipantBySid(participantSid) as? RemoteParticipant
 
         if (participant == null) {
@@ -1412,7 +1425,7 @@ constructor(
     /**
      * @suppress
      */
-    override fun onUserPacket(packet: LivekitModels.UserPacket, kind: LivekitModels.DataPacket.Kind, encryptionType: LivekitModels.Encryption.Type) {
+    override fun onUserPacket(packet: LivekitModels.UserPacket, kind: LivekitModels.DataPacket.Kind, encryptionType: LivekitModels.Encryption.Type, participantIdentity: String) {
         val participant = getParticipantBySid(packet.participantSid) as? RemoteParticipant
         val data = packet.payload.toByteArray()
         val topic = if (packet.hasTopic()) {
@@ -1421,7 +1434,7 @@ constructor(
             null
         }
 
-        val event = RoomEvent.DataReceived(this, data, participant, topic, encryptionType)
+        val event = RoomEvent.DataReceived(this, data, participant, topic, encryptionType, participantIdentity)
         eventBus.postEvent(event, coroutineScope)
         participant?.onDataReceived(event)
     }
@@ -1730,7 +1743,12 @@ constructor(
 
 sealed class RoomException(message: String? = null, cause: Throwable? = null) :
     Exception(message, cause) {
-    class ConnectException(message: String? = null, cause: Throwable? = null) :
+    /**
+     * @param statusCode HTTP status of the rejected signal connection: the validate endpoint's
+     * status when it reported an error, otherwise the websocket handshake's. Null when the
+     * failure did not come with an HTTP response, such as a network error.
+     */
+    class ConnectException(message: String? = null, cause: Throwable? = null, val statusCode: Int? = null) :
         RoomException(message, cause)
 }
 
